@@ -23,7 +23,7 @@ namespace
 FeedbackDestroyerAudioProcessorEditor::FeedbackDestroyerAudioProcessorEditor (FeedbackDestroyerAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
-    setSize (760, 575);
+    setSize (760, 690);
 
     for (auto* button : { &startButton, &resetButton })
     {
@@ -76,6 +76,44 @@ FeedbackDestroyerAudioProcessorEditor::FeedbackDestroyerAudioProcessorEditor (Fe
     };
 
     resetButton.onClick   = [this] { proc.uiCommand.store (FeedbackDestroyerAudioProcessor::CmdReset); };
+
+    // ---- desk panel (v7.0)
+    for (auto* t : { &deskToggle, &seqToggle })
+    {
+        t->setColour (juce::ToggleButton::textColourId, juce::Colours::white);
+        t->setColour (juce::ToggleButton::tickColourId, kLatched);
+        addAndMakeVisible (*t);
+    }
+    deskAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "deskFirst", deskToggle);
+    seqAttach  = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "seqOn", seqToggle);
+
+    for (int t = 0; t < sjam::QuDesk::kTargets; ++t)
+        deskTargetBox.addItem (sjam::QuDesk::targetName (t), t + 1);
+    addAndMakeVisible (deskTargetBox);
+    deskTargetAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "deskTarget", deskTargetBox);
+
+    deskMaxSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    deskMaxSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 60, 22);
+    deskMaxSlider.setTextValueSuffix (" dB");
+    addAndMakeVisible (deskMaxSlider);
+    deskMaxAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "deskMaxCut", deskMaxSlider);
+
+    undoDeskButton.setColour (juce::TextButton::buttonColourId, kStripFill);
+    undoDeskButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    undoDeskButton.onClick = [this] { proc.uiCommand.store (FeedbackDestroyerAudioProcessor::CmdUndoDesk); };
+    addAndMakeVisible (undoDeskButton);
+
+    static const char* shortNames[] = { "LR", "M1", "M2", "M3", "M4", "5-6", "7-8", "9-10" };
+    for (int t = 0; t < sjam::QuDesk::kTargets; ++t)
+    {
+        auto& b = seqButtons[(size_t) t];
+        b.setButtonText (shortNames[t]);
+        b.setColour (juce::ToggleButton::textColourId, juce::Colours::white);
+        b.setColour (juce::ToggleButton::tickColourId, kFloating);
+        addAndMakeVisible (b);
+        seqButtonAttach[(size_t) t] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+            proc.apvts, "seq" + juce::String (t), b);
+    }
 
     startTimerHz (30);
 }
@@ -131,6 +169,15 @@ void FeedbackDestroyerAudioProcessorEditor::resized()
     safetySlider.setBounds (150, 508, 240, 24);
     pushSlider.setBounds (466, 508, 240, 24);
     maxCutSlider.setBounds (150, 538, 240, 24);
+
+    // desk panel
+    deskToggle.setBounds (56, 590, 110, 24);
+    deskTargetBox.setBounds (170, 590, 110, 24);
+    deskMaxSlider.setBounds (400, 590, 200, 24);
+    undoDeskButton.setBounds (612, 588, 94, 28);
+    seqToggle.setBounds (56, 620, 100, 24);
+    for (int t = 0; t < sjam::QuDesk::kTargets; ++t)
+        seqButtons[(size_t) t].setBounds (160 + t * 68, 620, 66, 24);
 }
 
 void FeedbackDestroyerAudioProcessorEditor::timerCallback()
@@ -153,7 +200,7 @@ void FeedbackDestroyerAudioProcessorEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white);
     g.setFont (20.0f);
-    g.drawText ("Freqd Out Multi v6.1", 20, 14, 360, 28, juce::Justification::centredLeft);
+    g.drawText ("Freqd Out Multi v7.0", 20, 14, 360, 28, juce::Justification::centredLeft);
 
     g.setColour (kStripFill);
     g.fillRect (heatStrip);
@@ -379,6 +426,57 @@ void FeedbackDestroyerAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("Safety cut", 56, 508, 90, 24, juce::Justification::centredLeft);
     g.drawText ("Test gain", 394, 508, 70, 24, juce::Justification::centredLeft);
     g.drawText ("Max cut", 56, 538, 90, 24, juce::Justification::centredLeft);
+
+    // ---- desk panel (v7.0)
+    {
+        g.setColour (kGrid);
+        g.drawLine (56.f, 572.f, 706.f, 572.f);
+
+        const int link = proc.desk.link();
+        juce::String head = "DESK";
+        juce::Colour headCol = juce::Colours::grey;
+        if (link == sjam::QuDesk::Connected) { head << "  -  " << proc.desk.portName() << " connected"; headCol = kLatched; }
+        else if (link == sjam::QuDesk::Searching) { head << "  -  looking for a Qu on USB MIDI..."; headCol = kFloating; }
+        else head << "  -  switch on Desk first or Sequence to connect";
+        g.setColour (headCol);
+        g.setFont (12.0f);
+        g.drawText (head, 400, 572, 306, 16, juce::Justification::centredRight);
+
+        g.setColour (juce::Colours::grey);
+        g.setFont (13.0f);
+        g.drawText ("Max desk cut", 300, 590, 96, 24, juce::Justification::centredLeft);
+
+        const int t = proc.activeTarget.load();
+        juce::String line = juce::String (sjam::QuDesk::targetName (t)) + " GEQ:";
+        int bands = 0;
+        for (int b = 0; b < sjam::QuDesk::kBands; ++b)
+        {
+            const float c = proc.desk.cutDb (t, b);
+            if (c > 0.f)
+            {
+                line << "  " << formatFreq (sjam::QuDesk::bandHz (b)) << " -" << juce::String ((int) c);
+                ++bands;
+            }
+        }
+        if (bands == 0) line << "  no cuts from Freq'd Out";
+        line << "     Handed to desk: " << proc.handedToDesk.load() << "   Kept in plugin: " << proc.keptInPlugin.load();
+        if (proc.seqLen.load() > 0)
+            line << "     Sequence " << (proc.seqPos.load() + 1) << " / " << proc.seqLen.load();
+
+        g.setColour (juce::Colours::white);
+        g.setFont (12.0f);
+        g.drawText (line, 56, 648, 650, 16, juce::Justification::centredLeft);
+
+        const int bs = proc.desk.baseStatus (t);
+        juce::String note;
+        if (bs == sjam::QuDesk::BaseReading) note = "Reading the desk's GEQ so Undo can put it back...";
+        else if (bs == sjam::QuDesk::BaseRead) note = "Your GEQ settings were read first: Undo desk puts them back exactly.";
+        else if (bs == sjam::QuDesk::BasePartial) note = "Only some GEQ bands could be read: the others are left alone (plugin notches there).";
+        else if (bs == sjam::QuDesk::BaseAssumedFlat) note = "Couldn't read the desk's GEQ, so desk-first leaves it alone this run (plugin notches only).";
+        else note = "Sequence: only the output being rung out is unmuted; all of them are unmuted again at the end.";
+        g.setColour (bs == sjam::QuDesk::BaseAssumedFlat ? kFloating : juce::Colours::grey);
+        g.drawText (note, 56, 666, 650, 16, juce::Justification::centredLeft);
+    }
     g.setColour (juce::Colours::white);
     g.setFont (14.0f);
     double costOct = 0.0;

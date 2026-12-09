@@ -7,6 +7,7 @@
 #include "Analyzer.h"
 #include "Welch.h"
 #include "Capture/CaptureRecorder.h"
+#include "Desk/QuDesk.h"
 
 class FeedbackDestroyerAudioProcessor : public juce::AudioProcessor
 {
@@ -18,7 +19,7 @@ public:
 
     enum SlotState { Free = 0, Floating = 1, Latched = 2 };
     enum ProcState { Idle = 0, Running = 1, Done = 2, Listening = 3, Measuring = 4, Verifying = 5 };
-    enum Command { CmdNone = 0, CmdReset = 1, CmdStart = 2, CmdStop = 3, CmdLockAll = 4 };
+    enum Command { CmdNone = 0, CmdReset = 1, CmdStart = 2, CmdStop = 3, CmdLockAll = 4, CmdUndoDesk = 5 };
     enum EndReason { EndNone = 0, EndCeiling = 1, EndOutOfNotches = 2, EndTimeLimit = 3, EndStopped = 4 };
 
     struct SlotInfo
@@ -42,7 +43,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Freqd Out Multi v6.1"; }
+    const juce::String getName() const override { return "Freqd Out Multi v7.0"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -85,6 +86,13 @@ public:
     std::atomic<int>   verifyResult { 0 };                // 0 not run, 1 clean, 2 feedback appeared
     std::atomic<float> verifiedExtraDb { 0.f };           // clean headroom found above the working gain
 
+    // ---- desk-first (v7.0): the Qu's GEQ takes over notches where it can ----
+    sjam::QuDesk desk;
+    std::atomic<int> handedToDesk { 0 };    // notches the desk took over this run
+    std::atomic<int> keptInPlugin { 0 };    // notches the desk couldn't hold, kept in the plugin
+    std::atomic<int> activeTarget { 0 };    // which desk output this run works on
+    std::atomic<int> seqPos { 0 }, seqLen { 0 };   // sequential mode: position / number of outputs (0 = off)
+
 private:
     struct Notch
     {
@@ -99,6 +107,10 @@ private:
         bool   releasing = false;
         bool   pinned = false;
         bool   secured = false;
+        int    deskBand = -1;      // GEQ band trying to take this notch over
+        int    hand = 0;           // 0 none, 1 desk cut sent (waiting), 2 trial (plugin notch released), 3 kept in plugin
+        long   handClk = 0;
+        float  heldTarget = 0.f;   // plugin depth to go back to if the desk isn't enough
         double coefFreq = 0.0, coefQ = 0.0;
         float  coefDepth = -1.f;
         Biquad bq[2];
@@ -146,6 +158,16 @@ private:
     void publishInfo();
     double highLimit() const;
 
+    // desk-first and sequential mode (v7.0)
+    void startHandover (Notch& n);
+    void deskRing (Notch& n);
+    void deskHousekeeping();
+    void settleHandovers();
+    void onRunDone();
+    void buildSequence();
+    void setSequenceMutes();
+    void endSequence();
+
     std::array<Notch, kSlots> notches;
 
     // Background feed to SJAM Feedback Lab: records each ring-out as a Lab session.
@@ -183,6 +205,17 @@ private:
     std::array<float, kHeatBins> roomVals {}, suspectVals {};
 
     Saved savedPending;
+
+    std::array<std::array<float, sjam::QuDesk::kBands>, sjam::QuDesk::kTargets> deskCut {};   // audio thread's view of the cuts sent
+    bool  deskOn = false, seqWanted = false;
+    int   deskTarget = 0;
+    float deskMaxCut = 9.f;
+    std::array<int, sjam::QuDesk::kTargets> seqList {};
+    int   seqCount = 0, seqIndex = 0;
+    bool  seqActive = false, seqRestart = false, seqContinue = false;
+    long  seqRestartClk = 0;
+    int   prevProcState = Idle;
+    std::array<std::atomic<float>*, sjam::QuDesk::kTargets> seqParams {};
     juce::SpinLock restoreLock;
     std::atomic<bool> restoreFlag { false };
 

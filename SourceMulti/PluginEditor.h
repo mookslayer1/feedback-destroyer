@@ -34,6 +34,17 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lowLimitAttach, safetyAttach, pushAttach, maxCutAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAttach;
 
+    // desk-first and sequential mode (v7.0)
+    juce::ToggleButton deskToggle { "Desk first" }, seqToggle { "Sequence" };
+    juce::ComboBox deskTargetBox;
+    juce::Slider deskMaxSlider;
+    juce::TextButton undoDeskButton { "Undo desk" };
+    std::array<juce::ToggleButton, sjam::QuDesk::kTargets> seqButtons;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deskAttach, seqAttach;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, sjam::QuDesk::kTargets> seqButtonAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> deskTargetAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> deskMaxAttach;
+
     juce::Rectangle<int> strip, heatStrip;
     int selected = -1;
     int hovered = -1;

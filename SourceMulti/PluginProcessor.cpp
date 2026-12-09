@@ -33,6 +33,8 @@ FeedbackDestroyerAudioProcessor::FeedbackDestroyerAudioProcessor()
         v.store (0.f);
     for (auto& v : suspect)
         v.store (0.f);
+    for (int t = 0; t < sjam::QuDesk::kTargets; ++t)
+        seqParams[(size_t) t] = apvts.getRawParameterValue ("seq" + juce::String (t));
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout FeedbackDestroyerAudioProcessor::createLayout()
@@ -63,6 +65,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout FeedbackDestroyerAudioProces
         juce::ParameterID { "burstLevel", 1 }, "Burst level",
         juce::NormalisableRange<float> (-50.f, -20.f, 1.f), -35.f));
 
+    // ---- desk-first and sequential mode (v7.0)
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "deskFirst", 1 }, "Desk first", false));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "deskTarget", 1 }, "Desk GEQ",
+        juce::StringArray { "Main LR", "Mix 1", "Mix 2", "Mix 3", "Mix 4", "Mix 5-6", "Mix 7-8", "Mix 9-10" }, 0));
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "deskMaxCut", 1 }, "Max desk cut",
+        juce::NormalisableRange<float> (3.f, 12.f, 3.f), 9.f));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "seqOn", 1 }, "Sequence", false));
+    for (int t = 0; t < sjam::QuDesk::kTargets; ++t)
+        layout.add (std::make_unique<juce::AudioParameterBool> (
+            juce::ParameterID { "seq" + juce::String (t), 1 }, juce::String ("Sequence ") + sjam::QuDesk::targetName (t), t == 0));
+
     return layout;
 }
 
@@ -87,9 +102,10 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
     if (captureActive)
         capture.runEnded (-1);            // a run interrupted by the host restarting audio
     captureActive = false;
-    capture.setPluginInfo ("Freqd Out Multi", "6.1");
+    capture.setPluginInfo ("Freqd Out Multi", "7.0");
     capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
     capture.prepare (sampleRate);
+    desk.launch();
 
     lowA.prepare (15, 8192);
     mainA.prepare (13, 2048);
@@ -136,6 +152,10 @@ void FeedbackDestroyerAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
 
     handleCommands();
     maxCutDb = apvts.getRawParameterValue ("maxCut")->load();
+    deskOn = apvts.getRawParameterValue ("deskFirst")->load() > 0.5f;
+    deskMaxCut = apvts.getRawParameterValue ("deskMaxCut")->load();
+    seqWanted = apvts.getRawParameterValue ("seqOn")->load() > 0.5f;
+    desk.setWanted (deskOn || seqWanted || seqActive);
 
     const int n   = buffer.getNumSamples();
     const int nch = juce::jmin (buffer.getNumChannels(), 2);
@@ -209,6 +229,21 @@ void FeedbackDestroyerAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
         {
             capture.runEnded (endReason.load());
             captureActive = false;
+        }
+    }
+
+    // sequential mode: one output finished -> next one, after a short pause
+    {
+        const int now = procState.load();
+        if (now == Done && prevProcState != Done)
+            onRunDone();
+        prevProcState = now;
+
+        if (seqRestart && clockSamples >= seqRestartClk)
+        {
+            seqRestart = false;
+            seqContinue = true;
+            startProcess();
         }
     }
 
@@ -343,7 +378,7 @@ bool FeedbackDestroyerAudioProcessor::mergeIntoExisting (double f, double maxRat
     {
         const auto& n = notches[(size_t) i];
 
-        if (n.state == Free || n.releasing || n.pinned || ! info[(size_t) i].engaged.load())
+        if (n.state == Free || n.releasing || n.pinned || ! info[(size_t) i].engaged.load() || n.hand == 1 || n.hand == 2)
             continue;
 
         const double ratio = juce::jmax (f / n.freq, n.freq / f) - 1.0;
@@ -447,6 +482,12 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
             n.sinceNeeded = 0;
             settleFrames = 35;
 
+            if (n.hand == 2)
+            {
+                deskRing (n);          // rang again while the desk was holding it on its own
+                continue;
+            }
+
             // The long-window analysers know the frequency more precisely than the fast one: pull a fresh notch onto it.
             if (! fast && n.state == Floating && ! n.pinned && n.q >= 20.0 && std::abs (f / n.freq - 1.0) < 0.02)
                 n.freq = f;
@@ -543,6 +584,7 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
         info[(size_t) slot].engaged.store (true);
         ++newCount;
         capture.notchEvent (sjam::CaptureRecorder::NewNotch, n.freq, gainDb);
+        startHandover (n);
     }
 
     if (newCount > 0)
@@ -574,6 +616,9 @@ void FeedbackDestroyerAudioProcessor::housekeeping()
 
         return;
     }
+
+    if (st == Running || st == Verifying)
+        deskHousekeeping();
 
     if (st == Verifying)
     {
@@ -627,6 +672,24 @@ void FeedbackDestroyerAudioProcessor::startProcess()
 
     if (st == Running || st == Listening || st == Measuring || st == Verifying)
         return;
+
+    // desk target and sequential mode
+    const bool continuing = seqContinue;
+    seqContinue = false;
+    if (! continuing)
+    {
+        seqRestart = false;
+        buildSequence();
+    }
+    deskTarget = seqActive ? seqList[(size_t) seqIndex]
+                           : juce::jlimit (0, sjam::QuDesk::kTargets - 1, (int) apvts.getRawParameterValue ("deskTarget")->load());
+    activeTarget.store (deskTarget);
+    handedToDesk.store (0);
+    keptInPlugin.store (0);
+    if (seqActive)
+        setSequenceMutes();
+    if (deskOn)
+        desk.post (sjam::QuDesk::ReadBase, deskTarget);    // read during Listen, before any cut
 
     stageMode = juce::jlimit (0, 2, (int) apvts.getRawParameterValue ("mode")->load());
     listenSec = 5.f;                    // a short, fixed listen at the start of every run
@@ -976,6 +1039,7 @@ void FeedbackDestroyerAudioProcessor::endVerify (bool clean)
 
 void FeedbackDestroyerAudioProcessor::secureAll()
 {
+    settleHandovers();
     safetyDbNow = juce::jlimit (0.f, 6.f, apvts.getRawParameterValue ("safety")->load());
 
     for (auto& n : notches)
@@ -1010,14 +1074,14 @@ int FeedbackDestroyerAudioProcessor::tidyOverlaps()
         {
             const auto& a = notches[(size_t) i];
 
-            if (a.state == Free || a.releasing || a.pinned || ! info[(size_t) i].engaged.load())
+            if (a.state == Free || a.releasing || a.pinned || ! info[(size_t) i].engaged.load() || a.hand == 1 || a.hand == 2)
                 continue;
 
             for (int j = i + 1; j < kSlots; ++j)
             {
                 const auto& b = notches[(size_t) j];
 
-                if (b.state == Free || b.releasing || b.pinned || ! info[(size_t) j].engaged.load())
+                if (b.state == Free || b.releasing || b.pinned || ! info[(size_t) j].engaged.load() || b.hand == 1 || b.hand == 2)
                     continue;
 
                 const double ha = a.freq / (2.0 * a.q), hb = b.freq / (2.0 * b.q);
@@ -1063,6 +1127,7 @@ int FeedbackDestroyerAudioProcessor::tidyOverlaps()
 
 void FeedbackDestroyerAudioProcessor::finishProcess (int reason)
 {
+    settleHandovers();
     tidiedAtEnd.store (tidyOverlaps());
     secureAll();
 
@@ -1132,7 +1197,14 @@ void FeedbackDestroyerAudioProcessor::handleCommands()
     switch (cmd)
     {
         case CmdReset:
+            endSequence();
             resetAll();
+            break;
+
+        case CmdUndoDesk:
+            desk.post (sjam::QuDesk::Undo, -1);
+            for (auto& t : deskCut) t.fill (0.f);
+            handedToDesk.store (0);
             break;
 
         case CmdStart:
@@ -1141,6 +1213,7 @@ void FeedbackDestroyerAudioProcessor::handleCommands()
 
         case CmdStop:
             {
+                endSequence();
                 const int st = procState.load();
 
                 if (st == Running)
@@ -1300,4 +1373,155 @@ void FeedbackDestroyerAudioProcessor::setStateInformation (const void* data, int
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new FeedbackDestroyerAudioProcessor();
+}
+
+//==============================================================================
+// Desk-first (v7.0). The plugin catches feedback instantly with its own notch, then hands it to the
+// nearest GEQ band on the desk: cut the band 3 dB, wait for the desk, release the plugin notch and
+// listen. Rings again -> the plugin catches it again and the band goes down another 3 dB, up to the
+// Max desk cut. Still not enough -> the plugin notch stays.
+void FeedbackDestroyerAudioProcessor::startHandover (Notch& n)
+{
+    if (! deskOn || ! desk.connected() || n.state == Free)
+        return;
+
+    double oct = 1.0;
+    const int b = sjam::QuDesk::nearestBand (n.freq, oct);
+    if (oct > 1.0 / 6.0 + 0.01)
+        return;                              // outside the GEQ's range
+    if (! desk.bandKnown (deskTarget, b))
+        return;                              // its current setting couldn't be read: leave the desk alone, plugin notch stays
+
+    auto& c = deskCut[(size_t) deskTarget][(size_t) b];
+    if (c + 3.f > deskMaxCut + 0.01f)
+    {
+        n.hand = 3;                          // that band is already as deep as you allow
+        keptInPlugin.fetch_add (1);
+        return;
+    }
+
+    c += 3.f;
+    desk.post (sjam::QuDesk::SetCut, deskTarget, b, c);
+    n.deskBand = b;
+    n.hand = 1;
+    n.handClk = clockSamples;
+    settleFrames = juce::jmax (settleFrames, 35);
+}
+
+void FeedbackDestroyerAudioProcessor::deskRing (Notch& n)
+{
+    n.target = juce::jmax (n.heldTarget, kStartDepthDb);   // plugin catches it again straight away
+    n.lastDeepenClk = clockSamples;
+    settleFrames = juce::jmax (settleFrames, 35);
+
+    if (n.deskBand < 0)
+    {
+        n.hand = 3;
+        keptInPlugin.fetch_add (1);
+        return;
+    }
+
+    auto& c = deskCut[(size_t) deskTarget][(size_t) n.deskBand];
+    if (c + 3.f <= deskMaxCut + 0.01f)
+    {
+        c += 3.f;
+        desk.post (sjam::QuDesk::SetCut, deskTarget, n.deskBand, c);
+        n.hand = 1;
+        n.handClk = clockSamples;
+    }
+    else
+    {
+        n.hand = 3;
+        keptInPlugin.fetch_add (1);
+    }
+}
+
+void FeedbackDestroyerAudioProcessor::deskHousekeeping()
+{
+    for (auto& n : notches)
+    {
+        if (n.state == Free)
+            continue;
+
+        if (n.hand == 1 && clockSamples - n.handClk > (long) (0.4 * sr))
+        {
+            // the desk has had time to move: let go of the plugin notch and listen
+            n.heldTarget = n.target;
+            n.target = 0.f;
+            n.hand = 2;
+            n.handClk = clockSamples;
+            settleFrames = juce::jmax (settleFrames, 35);
+        }
+        else if (n.hand == 2 && clockSamples - n.handClk > (long) (2.0 * sr))
+        {
+            n = Notch();                     // clean for 2 s on the desk alone: the slot is free again
+            handedToDesk.fetch_add (1);
+        }
+    }
+}
+
+// End of a run: anything still mid-handover keeps its plugin notch.
+void FeedbackDestroyerAudioProcessor::settleHandovers()
+{
+    for (auto& n : notches)
+    {
+        if (n.state == Free || (n.hand != 1 && n.hand != 2))
+            continue;
+
+        n.target = juce::jmax (n.target, n.heldTarget);
+        n.hand = 3;
+        keptInPlugin.fetch_add (1);
+    }
+}
+
+//==============================================================================
+// Sequential mode: ring out each chosen output in turn. Only the output being rung out is unmuted;
+// at the end (or on Stop / Reset) every output in the sequence is unmuted again.
+void FeedbackDestroyerAudioProcessor::buildSequence()
+{
+    seqCount = 0;
+    seqIndex = 0;
+    if (seqWanted)
+        for (int t = 0; t < sjam::QuDesk::kTargets; ++t)
+            if (seqParams[(size_t) t] != nullptr && seqParams[(size_t) t]->load() > 0.5f)
+                seqList[(size_t) seqCount++] = t;
+
+    seqActive = seqCount > 0;
+    seqPos.store (0);
+    seqLen.store (seqCount);
+}
+
+void FeedbackDestroyerAudioProcessor::setSequenceMutes()
+{
+    for (int i = 0; i < seqCount; ++i)
+        desk.post (sjam::QuDesk::Mute, seqList[(size_t) i], 0, i == seqIndex ? 0.f : 1.f);
+}
+
+void FeedbackDestroyerAudioProcessor::endSequence()
+{
+    if (seqActive)
+        for (int i = 0; i < seqCount; ++i)
+            desk.post (sjam::QuDesk::Mute, seqList[(size_t) i], 0, 0.f);
+
+    seqActive = false;
+    seqRestart = false;
+    seqContinue = false;
+    seqLen.store (0);
+}
+
+void FeedbackDestroyerAudioProcessor::onRunDone()
+{
+    if (! seqActive)
+        return;
+
+    if (endReason.load() == EndStopped || seqIndex + 1 >= seqCount)
+    {
+        endSequence();
+        return;
+    }
+
+    ++seqIndex;
+    seqPos.store (seqIndex);
+    seqRestart = true;
+    seqRestartClk = clockSamples + (long) (2.0 * sr);
 }
