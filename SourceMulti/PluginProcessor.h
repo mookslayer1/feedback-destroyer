@@ -6,6 +6,7 @@
 #include "Biquad.h"
 #include "Analyzer.h"
 #include "Welch.h"
+#include "Capture/CaptureRecorder.h"
 
 class FeedbackDestroyerAudioProcessor : public juce::AudioProcessor
 {
@@ -41,7 +42,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Freqd Out Multi v6.0"; }
+    const juce::String getName() const override { return "Freqd Out Multi v6.1"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -146,6 +147,10 @@ private:
     double highLimit() const;
 
     std::array<Notch, kSlots> notches;
+
+    // Background feed to SJAM Feedback Lab: records each ring-out as a Lab session.
+    sjam::CaptureRecorder capture;
+    bool captureActive = false;   // audio thread only
 
     Analyzer lowA, mainA, fastA;   // fastA: short window, reports in about 5 ms steps for quick reaction above 500 Hz
     long clockSamples = 0;

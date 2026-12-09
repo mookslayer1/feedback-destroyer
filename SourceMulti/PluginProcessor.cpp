@@ -84,6 +84,13 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
 {
     sr = sampleRate;
 
+    if (captureActive)
+        capture.runEnded (-1);            // a run interrupted by the host restarting audio
+    captureActive = false;
+    capture.setPluginInfo ("Freqd Out Multi", "6.1");
+    capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
+    capture.prepare (sampleRate);
+
     lowA.prepare (15, 8192);
     mainA.prepare (13, 2048);
     fastA.prepare (11, 256, 4);
@@ -136,6 +143,15 @@ void FeedbackDestroyerAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
     applyManual();
     updateFilters (n);
 
+    // Lab feed: record the plugin's input (the mic side, before any notches) for the whole run.
+    if (captureActive)
+    {
+        const float* cl = buffer.getReadPointer (0);
+        const float* cr = nch > 1 ? buffer.getReadPointer (1) : cl;
+        for (int s = 0; s < n; ++s)
+            capture.pushSample (0.5f * (cl[s] + cr[s]));
+    }
+
     for (int ch = 0; ch < nch; ++ch)
     {
         float* data = buffer.getWritePointer (ch);
@@ -185,6 +201,16 @@ void FeedbackDestroyerAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
 
     if (stage == Measuring)
         runBurst (buffer, n, nch);
+
+    if (captureActive)
+    {
+        const int now = procState.load();
+        if (now == Idle || now == Done)
+        {
+            capture.runEnded (endReason.load());
+            captureActive = false;
+        }
+    }
 
     publishInfo();
 }
@@ -431,6 +457,7 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
                 {
                     n.target += kDepthStepDb;
                     n.lastDeepenClk = clockSamples;
+                    capture.notchEvent (sjam::CaptureRecorder::Deepen, n.freq, gainDb);
                 }
                 else
                 {
@@ -451,7 +478,10 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
         const double mergeRatio = juce::jmax (nbRatio, freeSlots > 24 ? 0.06 : (freeSlots > 12 ? 0.12 : kMergeThirdOctave));
 
         if (mergeIntoExisting (f, mergeRatio))
+        {
+            capture.notchEvent (sjam::CaptureRecorder::Merge, f, gainDb);
             continue;
+        }
 
         bool merged = false;
 
@@ -488,7 +518,10 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
         if (slot < 0)
         {
             if (mergeIntoExisting (tg[t].f, kMergeThirdOctave))
+            {
+                capture.notchEvent (sjam::CaptureRecorder::Merge, tg[t].f, gainDb);
                 continue;
+            }
 
             gainDb = juce::jmax (-6.f, gainDb - 3.f);
             settleFrames = 60;
@@ -509,6 +542,7 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
         info[(size_t) slot].manualQ.store (0.f);
         info[(size_t) slot].engaged.store (true);
         ++newCount;
+        capture.notchEvent (sjam::CaptureRecorder::NewNotch, n.freq, gainDb);
     }
 
     if (newCount > 0)
@@ -615,6 +649,12 @@ void FeedbackDestroyerAudioProcessor::startProcess()
     toneCount.store (0);
     loopMarginDb.store (0.f);
     clearMaps();
+
+    if (captureActive)
+        capture.runEnded (-1);
+    capture.runStarted();
+    captureActive = true;
+
     beginListen();
 }
 
