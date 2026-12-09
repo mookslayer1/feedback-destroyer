@@ -3,7 +3,7 @@ name: Build Freqd Out Multi v6.0 (macOS)
 
 on:
   push:
-    branches: [ multi-v5 ]
+    branches: [ main, multi-v5 ]
   workflow_dispatch:
 
 jobs:
