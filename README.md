@@ -22,6 +22,16 @@ Close frequencies are merged into one wider notch as the bank fills. Drag a notc
 - `docs/` roadmap, architecture and the desk-recipe format
 - `core/`, `hardware/` placeholders for the JUCE-free DSP library and the pedal
 
+## Freqd Out Multi v7.1: one ring, one notch
+
+Fixes the "too many notches too close together" problem found at a real soundcheck.
+
+- **Distortion products are ignored.** When a howl clips the PA, its harmonics (2x up to 24x) used to look like new feedback frequencies. In testing, one clipping 1.1 kHz howl raised 7 notch candidates in v7.0; v7.1 raises one, at 1.1 kHz.
+- **Voice and instrument partials are ignored.** A peak at a whole-number multiple of a louder-or-similar peak that swells along with it is a partial, not a ring. A real ring that happens to sit over a steady bass note or room tone is still caught, because they don't move together.
+- **A drifting ring follows its notch.** If a ring moves within 2 semitones of a notch placed or deepened in the last second, and nothing is still ringing at that notch's own frequency, a floating notch moves onto it (a latched or wide one widens to cover both) instead of a new notch going in beside it. Two rings sounding at once still get a notch each.
+- **Tested on every build**: `tests/analyzer_rings_test.cpp` runs before the plugin compiles (v7.0 fails 2 of its 7 checks).
+- The installer now also removes v7.0, so hosts only see one Freqd Out Multi.
+
 ## Freqd Out Multi v7.0: desk first and sequential ring-outs (Allen & Heath Qu)
 
 With a Qu connected to the Mac over USB, Freq'd Out can put its cuts on the **desk's GEQ** instead of in the plugin, so the ring-out still works with the Mac unplugged.

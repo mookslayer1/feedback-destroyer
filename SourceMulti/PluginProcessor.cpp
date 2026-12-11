@@ -102,7 +102,7 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
     if (captureActive)
         capture.runEnded (-1);            // a run interrupted by the host restarting audio
     captureActive = false;
-    capture.setPluginInfo ("Freqd Out Multi", "7.0");
+    capture.setPluginInfo ("Freqd Out Multi", "7.1");
     capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
     capture.prepare (sampleRate);
     desk.launch();
@@ -405,6 +405,42 @@ bool FeedbackDestroyerAudioProcessor::mergeIntoExisting (double f, double maxRat
     return true;
 }
 
+// v7.1: is f the same ring as a recent notch, just drifted off it? True when f is within 2 semitones of a
+// notch that was placed or deepened in the last second AND nothing in this frame is still ringing at that
+// notch's own frequency. If both are ringing at once they are two real rings, and this returns -1.
+int FeedbackDestroyerAudioProcessor::findDrifted (double f, const Candidate* cands, int numCands) const
+{
+    int best = -1;
+    double bestRatio = 0.122;                       // 2 semitones
+
+    for (int i = 0; i < kSlots; ++i)
+    {
+        const auto& n = notches[(size_t) i];
+
+        if (n.state == Free || n.releasing || n.pinned || ! info[(size_t) i].engaged.load() || n.hand == 1 || n.hand == 2)
+            continue;
+        if (clockSamples - n.lastDeepenClk > (long) sr)
+            continue;                               // not active in the last second
+
+        const double ratio = juce::jmax (f / n.freq, n.freq / f) - 1.0;
+        if (ratio >= bestRatio)
+            continue;
+
+        bool stillRinging = false;
+        const double tol = juce::jmax (0.03, 0.45 / n.q);
+        for (int c = 0; c < numCands && ! stillRinging; ++c)
+            stillRinging = std::abs (cands[c].freq / n.freq - 1.0) < tol;
+
+        if (! stillRinging)
+        {
+            bestRatio = ratio;
+            best = i;
+        }
+    }
+
+    return best;
+}
+
 void FeedbackDestroyerAudioProcessor::runAnalysis (Analyzer& a, double lowHz, double highHz, bool isMain, bool isFast)
 {
     Candidate cands[8];
@@ -510,6 +546,33 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
                 }
             }
 
+            continue;
+        }
+
+        // v7.1: the same ring drifting in pitch follows its notch instead of getting a new one beside it.
+        const int drifted = findDrifted (f, cands, numCands);
+
+        if (drifted >= 0)
+        {
+            auto& n = notches[(size_t) drifted];
+
+            if (n.state == Floating && n.q >= 20.0)
+            {
+                n.freq = f;                          // a floating surgical notch simply moves onto the ring
+            }
+            else
+            {
+                // latched or already wide: widen it to cover both rather than leave a gap or add a neighbour
+                const double centre = std::sqrt (n.freq * f);
+                const double reqQ = centre / (std::abs (f - n.freq) * 1.6 + centre * 0.02);
+                n.freq = centre;
+                n.q = juce::jmin (n.q, juce::jlimit (kQWidest, kQNarrow, reqQ));
+            }
+
+            n.sinceNeeded = 0;
+            settleFrames = 35;
+            ++driftFollows;
+            capture.notchEvent (sjam::CaptureRecorder::Merge, f, gainDb);
             continue;
         }
 

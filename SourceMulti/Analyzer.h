@@ -9,6 +9,7 @@ struct Candidate
 {
     float  prom = 0.f;   // how far the peak stands above its surroundings (dB)
     double freq = 0.0;   // exact frequency (Hz)
+    float  level = -120.f; // peak level (dB) - v7.1, used to spot a ring's own distortion products
 };
 
 // Listens to a stream of samples and looks for feedback-like peaks in one
@@ -137,7 +138,11 @@ public:
             // A steady room tone (fan, hum) found in the Listen stage only counts once it climbs well above its baseline.
             const bool gated = gateOn && lv < gateLevel[(size_t) k] + gateMarginDb;
 
-            if (((p >= 3 && growing) || steady) && ! gated)
+            // v7.1: a harmonic of something louder that swells with it (distortion from a clipping howl, or a
+            // voice/instrument partial) is not a feedback frequency of its own.
+            const bool overtone = isOvertone (k, lv, oldSlot, half);
+
+            if (((p >= 3 && growing) || steady) && ! gated && ! overtone)
             {
                 // sharpen the frequency estimate between bins
                 const float a = level[(size_t) k - 1], b = lv, c = level[(size_t) k + 1];
@@ -146,6 +151,7 @@ public:
 
                 Candidate cand;
                 cand.prom = prom;
+                cand.level = lv;
                 cand.freq = ((double) k + juce::jlimit (-0.5f, 0.5f, delta)) * sr / size;
 
                 if (n < maxOut)
@@ -173,6 +179,26 @@ public:
             ++histCount;
         }
         ++frame;
+
+        // v7.1: one ring, one candidate. Drop candidates at 2x..24x of a ring in this same frame that is at
+        // least 10 dB louder - those are its distortion products (a howl clipping the PA), not new rings.
+        std::sort (out, out + n, [] (const Candidate& x, const Candidate& y) { return x.level > y.level; });
+        int kept = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            bool product = false;
+            for (int j = 0; j < kept && ! product; ++j)
+            {
+                if (out[j].level < out[i].level + 10.f || out[j].freq <= 0.0)
+                    continue;
+                const double r = out[i].freq / out[j].freq;
+                const double m = std::round (r);
+                product = m >= 2.0 && m <= 24.0 && std::abs (r / m - 1.0) < 0.015;
+            }
+            if (product) ++overtonesRejected;
+            else out[kept++] = out[i];
+        }
+        n = kept;
 
         std::sort (out, out + n, [] (const Candidate& x, const Candidate& y) { return x.prom > y.prom; });
         return n;
@@ -267,7 +293,59 @@ public:
     int lastLo = 0, lastHi = -1;   // bin range that was searched
     int size = 0, hop = 0;
 
+    int overtonesRejected = 0;   // running count, for the Lab capture / diagnostics
+
 private:
+    // True when bin k sits at 2x..8x of a lower peak that is at most 12 dB quieter (or louder), stands out
+    // from its own neighbourhood, and has been swelling along with k (or both are steady). A real ring that
+    // happens to sit over a steady note or room tone is NOT rejected: the two don't move together.
+    bool isOvertone (int k, float lv, size_t oldSlot, int half)
+    {
+        const bool haveHist = histFilled >= 4;
+        const float growK = haveHist ? lv - hist[oldSlot * (size_t) (half + 1) + (size_t) k] : 0.f;
+
+        for (int m = 2; m <= 8; ++m)
+        {
+            const double centre = (double) k / m;
+            const int span = juce::jmax (2, (int) std::ceil (centre * 0.015));
+            const int c = (int) std::lround (centre);
+            int best = -1;
+            float bestLv = -200.f;
+
+            for (int j = juce::jmax (8, c - span); j <= juce::jmin (half - 16, c + span); ++j)
+                if (level[(size_t) j] > bestLv) { bestLv = level[(size_t) j]; best = j; }
+
+            if (best < 0 || bestLv < lv - 12.f)
+                continue;
+
+            // it must be a real peak standing out from its surroundings (scaled with its frequency)
+            const bool peak = bestLv > level[(size_t) best - 1] && bestLv >= level[(size_t) best + 1];
+            if (! peak)
+                continue;
+
+            const int d0 = juce::jmax (3, best / 40), d1 = juce::jmax (d0 + 4, best / 12);
+            float sum = 0.f;
+            int cnt = 0;
+            for (int d = d0; d <= d1; ++d)
+            {
+                if (best - d < 0 || best + d > half) break;
+                sum += level[(size_t) (best - d)] + level[(size_t) (best + d)];
+                cnt += 2;
+            }
+            if (cnt == 0 || bestLv - sum / (float) cnt < 10.f)
+                continue;
+
+            // swelling together (or both steady): the family moves as one sound
+            const float growB = haveHist ? bestLv - hist[oldSlot * (size_t) (half + 1) + (size_t) best] : 0.f;
+            if (! haveHist || std::abs (growK - growB) <= 4.f || (growB >= 2.5f && growK >= 2.5f))
+            {
+                ++overtonesRejected;
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::unique_ptr<juce::dsp::FFT> fft;
     std::vector<float> window, ring, fftData, level, hist, bonus, gateLevel;
     std::vector<double> baseP;

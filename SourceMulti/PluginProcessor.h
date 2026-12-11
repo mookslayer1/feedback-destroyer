@@ -61,6 +61,7 @@ public:
     // Tuning knobs (set by the test harness; the plugin uses these defaults)
     float startQ = 28.f;            // Q of a newly placed notch (28 is surgical; 12 is about 1.4 semitones wide)
     float neighbourSemis = 0.f;     // if > 0, a new peak this close (in semitones) to an existing notch is folded into it
+    int   driftFollows = 0;         // v7.1: times a drifting ring was followed by its notch instead of getting a new one
 
     juce::AudioProcessorValueTreeState apvts;
     std::array<SlotInfo, kSlots> info;
@@ -151,6 +152,7 @@ private:
     void runAnalysis (Analyzer& a, double lowHz, double highHz, bool isMain, bool isFast = false);
     void handleCandidates (const Candidate* cands, int numCands, bool fast = false);
     bool mergeIntoExisting (double freq, double maxRatio);
+    int  findDrifted (double freq, const Candidate* cands, int numCands) const;   // v7.1
     int  freeSlotCount() const;
     void housekeeping();
     void updateHeat (const Analyzer& a);
