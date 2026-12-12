@@ -4,10 +4,10 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build for Apple Silicon and Intel")
 
-project(FeedbackDestroyer VERSION 4.1.0)
+project(FeedbackDestroyer VERSION 4.2.0)
 
-option(FD_BUILD_V4 "Build Freqd Out v4.1" ON)
-option(FD_BUILD_MULTI "Build Freqd Out Multi v7.1" OFF)
+option(FD_BUILD_V4 "Build Freqd Out v4.2" ON)
+option(FD_BUILD_MULTI "Build Freqd Out Multi v7.2" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,7 +30,7 @@ if(FD_BUILD_V4)
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT FALSE
         NEEDS_MIDI_OUTPUT FALSE
-        PRODUCT_NAME "Freqd Out v4.1"
+        PRODUCT_NAME "Freqd Out v4.2"
         DESCRIPTION "Adaptive feedback suppression and notch filtering"
         VST3_CATEGORIES "Fx")
 
@@ -59,7 +59,7 @@ endif()
 
 if(FD_BUILD_MULTI)
     juce_add_plugin(FreqdOutMulti
-        VERSION 7.1.0
+        VERSION 7.2.0
         COMPANY_NAME "SJAM Audio"
         BUNDLE_ID com.sjamaudio.freqdoutmulti6
         PLUGIN_MANUFACTURER_CODE Sjam
@@ -68,7 +68,7 @@ if(FD_BUILD_MULTI)
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT FALSE
         NEEDS_MIDI_OUTPUT FALSE
-        PRODUCT_NAME "Freqd Out Multi v7.1"
+        PRODUCT_NAME "Freqd Out Multi v7.2"
         DESCRIPTION "Staged feedback suppression: listen, measure, ring out, verify"
         VST3_CATEGORIES "Fx")
 

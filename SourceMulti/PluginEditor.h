@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "SjamPresetBar.h"
 
 class FeedbackDestroyerAudioProcessorEditor : public juce::AudioProcessorEditor,
                                               private juce::Timer
@@ -25,6 +26,7 @@ private:
     int nearestNotch (int x) const;
 
     FeedbackDestroyerAudioProcessor& proc;
+    sjam::PresetBar presets;
 
     juce::TextButton startButton { "START" };
     juce::TextButton resetButton { "Reset" };

@@ -1,5 +1,20 @@
 #include "PluginEditor.h"
 
+// ---------------------------------------------------------------------------
+// Version shown in the window, taken from the project VERSION in CMakeLists.txt,
+// so it can never go out of date (e.g. "1.6.0" is shown as "v1.6").
+#ifndef JucePlugin_VersionString
+ #define JucePlugin_VersionString "0.0.0"
+#endif
+static juce::String sjamVersionText()
+{
+    auto v = juce::String (JucePlugin_VersionString);
+    if (v.retainCharacters (".").length() == 2 && v.endsWith (".0"))
+        v = v.dropLastCharacters (2);
+    return "v" + v;
+}
+
+
 namespace
 {
     const juce::Colour kBackground (0xff1b1d21);
@@ -21,8 +36,9 @@ namespace
 }
 
 FeedbackDestroyerAudioProcessorEditor::FeedbackDestroyerAudioProcessorEditor (FeedbackDestroyerAudioProcessor& p)
-    : AudioProcessorEditor (&p), proc (p)
+    : AudioProcessorEditor (&p), proc (p), presets (p, "Freqd Out Multi")
 {
+    addAndMakeVisible (presets);
     setSize (760, 690);
 
     for (auto* button : { &startButton, &resetButton })
@@ -159,6 +175,7 @@ int FeedbackDestroyerAudioProcessorEditor::nearestNotch (int x) const
 
 void FeedbackDestroyerAudioProcessorEditor::resized()
 {
+    presets.setBounds (228, 14, 300, 30);   // between the title and the main buttons
     heatStrip = { 56, 58, 650, 36 };
     strip     = { 56, 104, 650, 190 };
 
@@ -200,7 +217,7 @@ void FeedbackDestroyerAudioProcessorEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white);
     g.setFont (20.0f);
-    g.drawText ("Freqd Out Multi v7.1", 20, 14, 360, 28, juce::Justification::centredLeft);
+    g.drawText ("Freqd Out Multi " + sjamVersionText(), 20, 14, 360, 28, juce::Justification::centredLeft);
 
     g.setColour (kStripFill);
     g.fillRect (heatStrip);

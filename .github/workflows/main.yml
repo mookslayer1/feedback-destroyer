@@ -1,4 +1,4 @@
-name: Build Freqd Out v4.1 (macOS)
+name: Build Freqd Out v4.2 (macOS)
 # Runs on the Intel macOS runner because the Apple Silicon runners have been short on capacity.
 # The plugin is still a universal binary (arm64 + x86_64). The arm64 runner version is pinned in build-macos-arm64.yml.
 
@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          bundle="build/FeedbackDestroyer_artefacts/Release/VST3/Freqd Out v4.1.vst3"
+          bundle="build/FeedbackDestroyer_artefacts/Release/VST3/Freqd Out v4.2.vst3"
 
           if [[ ! -d "$bundle" ]]; then
             echo "Expected VST3 bundle not found: $bundle"
@@ -36,16 +36,16 @@ jobs:
           codesign --force --deep --sign - "$bundle"
 
           mkdir -p pkgroot/Library/Audio/Plug-Ins/VST3
-          ditto "$bundle" "pkgroot/Library/Audio/Plug-Ins/VST3/Freqd Out v4.1.vst3"
+          ditto "$bundle" "pkgroot/Library/Audio/Plug-Ins/VST3/Freqd Out v4.2.vst3"
 
           pkgbuild --root pkgroot \
             --identifier com.sjamaudio.freqdout.vst3 \
-            --version 4.1.0 \
+            --version 4.2.0 \
             --install-location / \
-            "dist/FreqdOut-v4.1-VST3-macOS.pkg"
+            "dist/FreqdOut-v4.2-VST3-macOS.pkg"
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
-          name: FreqdOut-v4.1-VST3-macOS-installer
-          path: dist/FreqdOut-v4.1-VST3-macOS.pkg
+          name: FreqdOut-v4.2-VST3-macOS-installer
+          path: dist/FreqdOut-v4.2-VST3-macOS.pkg
