@@ -132,6 +132,8 @@ FeedbackDestroyerAudioProcessorEditor::FeedbackDestroyerAudioProcessorEditor (Fe
     }
 
     startTimerHz (30);
+
+    keyNudge.attachTo (*this);
 }
 
 FeedbackDestroyerAudioProcessorEditor::~FeedbackDestroyerAudioProcessorEditor()
@@ -553,6 +555,22 @@ void FeedbackDestroyerAudioProcessorEditor::mouseDoubleClick (const juce::MouseE
 
     if (i >= 0)
         proc.info[(size_t) i].engaged.store (! proc.info[(size_t) i].engaged.load());
+}
+
+bool FeedbackDestroyerAudioProcessorEditor::nudgeValue (int direction, juce::ModifierKeys mods)
+{
+    if (selected < 0 || proc.info[(size_t) selected].state.load()
+                         == FeedbackDestroyerAudioProcessor::Free)
+        return false;
+
+    auto& slot = proc.info[(size_t) selected];
+    const float manual = slot.manualDepth.load();
+    const float current = manual > 0.f ? manual : slot.depth.load();
+    const float step = mods.isShiftDown() ? 0.1f : (mods.isCommandDown() || mods.isCtrlDown()) ? 3.f : 0.5f;
+
+    // the strip reads downwards (drag down = deeper), so Up means less cut
+    slot.manualDepth.store (juce::jlimit (0.5f, 24.f, current - (float) direction * step));
+    return true;
 }
 
 void FeedbackDestroyerAudioProcessorEditor::mouseWheelMove (const juce::MouseEvent& e,

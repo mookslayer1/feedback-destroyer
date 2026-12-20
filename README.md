@@ -41,3 +41,7 @@ With a Qu connected to the Mac over USB, Freq'd Out can put its cuts on the **de
 - **Your settings are safe**: during the 5 s Listen, Freq'd Out asks the desk for its current GEQ (the same SysEx request as `qu_geq.py dump`). It only changes bands it could read, and **Undo desk** puts exactly those values back, room curve included. If the desk doesn't answer, desk first leaves the desk alone for that run.
 - **Sequence**: tick the outputs to ring out (LR, M1-M4, 5-6, 7-8, 9-10) and press START. Each output is rung out in turn, with only that output unmuted on the desk, and its cuts going on its own GEQ. At the end, or on Stop / Reset, every output in the sequence is unmuted again.
 - The desk link uses the Qu's MIDI channel 1 (the desk's default), and the first MIDI port with "Qu" in its name.
+
+## Keyboard control
+
+Click any knob or slider, then use **Up / Down** to nudge it: 1% of its travel per press, **Shift** for fine (0.1%), **Cmd** for coarse (10%). Hold the key to keep it moving, and press **Esc** to let go. A run of presses records as one automation move. On the notch strip, click a notch, then Up / Down gives it less / more cut.
