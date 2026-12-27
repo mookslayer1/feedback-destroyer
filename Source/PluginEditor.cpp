@@ -71,6 +71,8 @@ FeedbackDestroyerAudioProcessorEditor::FeedbackDestroyerAudioProcessorEditor (Fe
     startTimerHz (30);
 
     keyNudge.attachTo (*this);
+
+    windowFitter.attachTo (*this);
 }
 
 FeedbackDestroyerAudioProcessorEditor::~FeedbackDestroyerAudioProcessorEditor()

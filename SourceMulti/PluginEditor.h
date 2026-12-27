@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "SjamKeyNudge.h"
 #include "SjamPresetBar.h"
+#include "SjamWindowFit.h"
 
 class FeedbackDestroyerAudioProcessorEditor : public juce::AudioProcessorEditor,
                                               public sjam::KeyNudgeTarget,
@@ -58,6 +59,8 @@ private:
 
     // Click a control, then Up / Down nudges it (see SjamKeyNudge.h). Keep this member last.
     sjam::KeyNudge keyNudge;
+
+    sjam::WindowFitter windowFitter;   // centres the window if it opens partly off-screen
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FeedbackDestroyerAudioProcessorEditor)
 };
