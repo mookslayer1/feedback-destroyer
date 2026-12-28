@@ -22,6 +22,16 @@ Close frequencies are merged into one wider notch as the bank fills. Drag a notc
 - `docs/` roadmap, architecture and the desk-recipe format
 - `core/`, `hardware/` placeholders for the JUCE-free DSP library and the pedal
 
+## Freqd Out Multi v7.7: close notes for the Lab
+
+Logging only: nothing here changes what the plugin does to the sound.
+
+- **Close notes.** During a ring-out, a pitch that keeps climbing just under the detection threshold (within 8 dB of it, clearly above its own half-second average for about a third of a second) is logged to the Lab as a `close_note` event. Steady room tones and noise wobble don't count, and pitches already notched are skipped.
+- **Build-ups.** If a close note is followed by a notch at the same pitch within 5 s, the two become one Lab event timed at the start of the build-up, with the moment the notch went in as `obvious=` (the format Feedback Lab v4.4 trains on).
+- Close notes get a moment of their own in the Lab, so a Y/N never lumps one in with a real notch.
+- The Lab capture is now tested on every build (`tests/capture_test.cpp`), as well as the analyser.
+- The installer also removes v7.5 and v7.6.
+
 ## Freqd Out Multi v7.6 (and Freqd Out v4.5): resizable window
 
 - **The window can now be resized**: drag the corner (or the host's window edge). It keeps its shape and scales from about a third of its normal size up to 150%, so it can be shown small in a rack. Nothing inside changed.

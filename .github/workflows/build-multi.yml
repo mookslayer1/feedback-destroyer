@@ -1,4 +1,4 @@
-name: Build Freqd Out Multi v7.5 (macOS)
+name: Build Freqd Out Multi v7.7 (macOS)
 # Builds only the Multi plugin (its own identity: Sjam / Fqm6), so it installs next to v4.4.
 # Same identity as v6.0, so saved sessions keep working; the installer removes the old v6.x bundles.
 
@@ -19,6 +19,11 @@ jobs:
           c++ -O2 -std=c++17 -Itests/analyzer_shim tests/analyzer_rings_test.cpp -o analyzer_rings_test
           ./analyzer_rings_test
 
+      - name: Test the Lab capture (close notes, build-up events)
+        run: |
+          c++ -std=c++17 -O2 -pthread -ISourceMulti tests/capture_test.cpp -o capture_test
+          mkdir -p capture_out && ./capture_test capture_out
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFD_BUILD_V4=OFF -DFD_BUILD_MULTI=ON
 
@@ -30,7 +35,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          bundle="build/FreqdOutMulti_artefacts/Release/VST3/Freqd Out Multi v7.5.vst3"
+          bundle="build/FreqdOutMulti_artefacts/Release/VST3/Freqd Out Multi v7.7.vst3"
 
           if [[ ! -d "$bundle" ]]; then
             echo "Expected VST3 bundle not found: $bundle"
@@ -41,7 +46,7 @@ jobs:
           codesign --force --deep --sign - "$bundle"
 
           mkdir -p pkgroot/Library/Audio/Plug-Ins/VST3
-          ditto "$bundle" "pkgroot/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.5.vst3"
+          ditto "$bundle" "pkgroot/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.7.vst3"
 
           # Always install to the folder above (never "relocate" to some other copy), and always overwrite.
           cat > components.plist <<'PLIST'
@@ -51,7 +56,7 @@ jobs:
           <array>
             <dict>
               <key>RootRelativeBundlePath</key>
-              <string>Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.5.vst3</string>
+              <string>Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.7.vst3</string>
               <key>BundleIsRelocatable</key>
               <false/>
               <key>BundleIsVersionChecked</key>
@@ -75,6 +80,8 @@ jobs:
             'rm -rf "/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.2.vst3"' \
             'rm -rf "/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.3.vst3"' \
             'rm -rf "/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.4.vst3"' \
+            'rm -rf "/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.5.vst3"' \
+            'rm -rf "/Library/Audio/Plug-Ins/VST3/Freqd Out Multi v7.6.vst3"' \
             'exit 0' > pkgscripts/preinstall
           chmod +x pkgscripts/preinstall
 
@@ -82,12 +89,12 @@ jobs:
             --scripts pkgscripts \
             --component-plist components.plist \
             --identifier com.sjamaudio.freqdoutmulti6.vst3 \
-            --version 7.5.0 \
+            --version 7.7.0 \
             --install-location / \
-            "dist/FreqdOutMulti-v7.5-VST3-macOS.pkg"
+            "dist/FreqdOutMulti-v7.7-VST3-macOS.pkg"
 
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
-          name: FreqdOutMulti-v7.5-VST3-macOS-installer
-          path: dist/FreqdOutMulti-v7.5-VST3-macOS.pkg
+          name: FreqdOutMulti-v7.7-VST3-macOS-installer
+          path: dist/FreqdOutMulti-v7.7-VST3-macOS.pkg

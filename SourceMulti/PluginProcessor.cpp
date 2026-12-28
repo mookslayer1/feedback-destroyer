@@ -109,7 +109,7 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
     if (captureActive)
         capture.runEnded (-1);            // a run interrupted by the host restarting audio
     captureActive = false;
-    capture.setPluginInfo ("Freqd Out Multi", "7.6");
+    capture.setPluginInfo ("Freqd Out Multi", "7.7");
     capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
     capture.prepare (sampleRate);
     desk.launch();
