@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "SjamScalableEditor.h"
 #include "PluginEditor.h"
 
 namespace
@@ -50,7 +51,7 @@ bool FeedbackDestroyerAudioProcessor::isBusesLayoutSupported (const BusesLayout&
 
 juce::AudioProcessorEditor* FeedbackDestroyerAudioProcessor::createEditor()
 {
-    return new FeedbackDestroyerAudioProcessorEditor (*this);
+    return new sjam::ScalableEditor (*this, new FeedbackDestroyerAudioProcessorEditor (*this));   // resizable down to a third (rack-friendly)
 }
 
 //==============================================================================

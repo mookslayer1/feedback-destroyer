@@ -22,6 +22,10 @@ Close frequencies are merged into one wider notch as the bank fills. Drag a notc
 - `docs/` roadmap, architecture and the desk-recipe format
 - `core/`, `hardware/` placeholders for the JUCE-free DSP library and the pedal
 
+## Freqd Out Multi v7.6 (and Freqd Out v4.5): resizable window
+
+- **The window can now be resized**: drag the corner (or the host's window edge). It keeps its shape and scales from about a third of its normal size up to 150%, so it can be shown small in a rack. Nothing inside changed.
+
 ## Freqd Out Multi v7.5: pushes further, holds longer
 
 From the Little Buildings ring-out (28 Dec 2026): both runs ended at the gain ceiling after about 30 s with 4 notches, while a manual ring-out of the same room found about 14 ringing frequencies.

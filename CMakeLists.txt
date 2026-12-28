@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build for Apple Silicon and Intel")
 
-project(FeedbackDestroyer VERSION 4.4.0)
+project(FeedbackDestroyer VERSION 4.5.0)
 
 option(FD_BUILD_V4 "Build Freqd Out v4.4" ON)
 option(FD_BUILD_MULTI "Build Freqd Out Multi v7.5" OFF)
@@ -59,7 +59,7 @@ endif()
 
 if(FD_BUILD_MULTI)
     juce_add_plugin(FreqdOutMulti
-        VERSION 7.5.0
+        VERSION 7.6.0
         COMPANY_NAME "SJAM Audio"
         BUNDLE_ID com.sjamaudio.freqdoutmulti6
         PLUGIN_MANUFACTURER_CODE Sjam
