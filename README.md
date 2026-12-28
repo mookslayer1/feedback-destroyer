@@ -22,6 +22,15 @@ Close frequencies are merged into one wider notch as the bank fills. Drag a notc
 - `docs/` roadmap, architecture and the desk-recipe format
 - `core/`, `hardware/` placeholders for the JUCE-free DSP library and the pedal
 
+## Freqd Out Multi v7.5: pushes further, holds longer
+
+From the Little Buildings ring-out (28 Dec 2026): both runs ended at the gain ceiling after about 30 s with 4 notches, while a manual ring-out of the same room found about 14 ringing frequencies.
+
+- **Test gain goes up to +24 dB** (was +18), and the default is now +18 dB (was +12).
+- **Slower in the last 6 dB.** The ramp climbs 0.5 dB every 0.25 s until it is 6 dB short of the ceiling, then every 0.75 s, so slow-building rings (low-mids especially) have time to show before the run moves on.
+- **Holds 8 s at the ceiling** (was 3 s) before the run counts as done. Any ring during the hold restarts it.
+- The installer also removes v7.4.
+
 ## Freqd Out Multi v7.1: one ring, one notch
 
 Fixes the "too many notches too close together" problem found at a real soundcheck.

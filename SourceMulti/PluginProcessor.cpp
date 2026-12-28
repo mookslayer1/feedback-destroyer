@@ -14,6 +14,12 @@ namespace
     constexpr float  kPromThr         = 18.f;   // fixed internal detection prominence
     constexpr int    kMaxVerifyCycles = 4;      // verify -> ring-out repeats before giving up
     constexpr float  kGainStepDb      = 0.5f;
+    // v7.5: the last stretch below the ceiling creeps slower, so slow-building rings get time to show,
+    // and the run must stay quiet at the ceiling for longer before it counts as done.
+    constexpr float  kCreepFastSec    = 0.25f;  // seconds per 0.5 dB step while well below the ceiling
+    constexpr float  kCreepSlowSec    = 0.75f;  // seconds per 0.5 dB step in the last kSlowZoneDb
+    constexpr float  kSlowZoneDb      = 6.f;
+    constexpr float  kCeilingHoldSec  = 8.f;    // quiet time at the ceiling before the run ends (was 3 s)
     constexpr float  kProcessMaxSec   = 600.f;   // backstop only; a run normally ends when quiet at the gain ceiling
     constexpr float  kAttackDbPerSec  = 240.f;
     constexpr float  kReleaseDbPerSec = 12.f;
@@ -55,7 +61,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FeedbackDestroyerAudioProces
 
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "push", 1 }, "Test gain",
-        juce::NormalisableRange<float> (6.f, 18.f, 1.f), 12.f));
+        juce::NormalisableRange<float> (6.f, 24.f, 1.f), 18.f));   // v7.5: up to +24 dB, default +18
 
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "maxCut", 1 }, "Max cut",
@@ -102,7 +108,7 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
     if (captureActive)
         capture.runEnded (-1);            // a run interrupted by the host restarting audio
     captureActive = false;
-    capture.setPluginInfo ("Freqd Out Multi", "7.1");
+    capture.setPluginInfo ("Freqd Out Multi", "7.5");
     capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
     capture.prepare (sampleRate);
     desk.launch();
@@ -710,13 +716,15 @@ void FeedbackDestroyerAudioProcessor::housekeeping()
     {
         ceilFrames = 0;
 
-        if (++creepFrames >= 12)
+        const float stepSec = (ceilingDb - gainDb) <= kSlowZoneDb ? kCreepSlowSec : kCreepFastSec;
+
+        if (++creepFrames >= juce::jmax (1, (int) std::lround (stepSec / hopSec)))
         {
             creepFrames = 0;
             gainDb = juce::jmin (ceilingDb, gainDb + kGainStepDb);
         }
     }
-    else if (++ceilFrames >= (int) (3.0 / hopSec))
+    else if (++ceilFrames >= (int) (kCeilingHoldSec / hopSec))
     {
         finishProcess (EndCeiling);
         return;
@@ -760,7 +768,7 @@ void FeedbackDestroyerAudioProcessor::startProcess()
     verifyHoldSec = stageMode == 2 ? 8.f : 5.f;
 
     gainDb = 0.f;                       // measure the room at unity so the margin reading is meaningful
-    ceilingDb = juce::jlimit (6.f, 18.f, apvts.getRawParameterValue ("push")->load());
+    ceilingDb = juce::jlimit (6.f, 24.f, apvts.getRawParameterValue ("push")->load());
     verifyCycles = 0;
     limitedByCut.store (false);
     elapsed = 0.f;
