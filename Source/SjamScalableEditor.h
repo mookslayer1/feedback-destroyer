@@ -27,6 +27,7 @@ namespace sjam
             baseW = juce::jmax (1, inner->getWidth());
             baseH = juce::jmax (1, inner->getHeight());
 
+            inner->setResizable (false, false);   // the wrapper does the resizing (an already-resizable editor keeps the size it opened at)
             addAndMakeVisible (*inner);
             inner->setTopLeftPosition (0, 0);
 
