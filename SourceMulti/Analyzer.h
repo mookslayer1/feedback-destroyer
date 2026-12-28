@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -37,6 +38,14 @@ public:
         level.assign (bins, -120.f);
         hist.assign (bins * 4, -120.f);
         persist.assign (bins, 0);
+        nearPersist.assign (bins, 0);
+        nearPersistNew.assign (bins, 0);
+        nearStartLv.assign (bins, 0.f);
+        nearStartNew.assign (bins, 0.f);
+        graceUsed.assign (bins, 0);
+        slowLv.assign (bins, -120.f);
+        slowFrames = 0;
+        slowReady = false;
         persistNew.assign (bins, 0);
         peakProm.assign (bins, 0.f);
         bonus.assign (bins, 0.f);
@@ -58,6 +67,9 @@ public:
     void clearTracking()
     {
         std::fill (persist.begin(), persist.end(), 0);
+        std::fill (nearPersist.begin(), nearPersist.end(), 0);
+        slowFrames = 0;
+        slowReady = false;
         histFilled = 0;
     }
 
@@ -94,6 +106,8 @@ public:
 
         std::fill (peakProm.begin(), peakProm.end(), 0.f);
         std::fill (persistNew.begin(), persistNew.end(), 0);
+        std::fill (nearPersistNew.begin(), nearPersistNew.end(), 0);
+        nearCount = 0;
 
         const int kLo = juce::jmax (16, (int) std::ceil (lowHz * size / sr));
         const int kHi = juce::jmin (half - 16, (int) std::floor (highHz * size / sr));
@@ -126,7 +140,41 @@ public:
             const float thr = promThr - bonus[(size_t) k];   // watch bands from the measurement are more sensitive
 
             if (prom < thr)
+            {
+                // v7.6: a "close note" - a peak just under the detection threshold that is
+                // still climbing. Not acted on; only logged for the Lab, so it can learn
+                // what feedback looks like before it is obvious.
+                // climbing: clearly above its own slow average (about half a second), which a
+                // growing ring is and a steady tone wobbling in noise isn't for long
+                const float slowRef = juce::jmax (slowLv[(size_t) k - 1], slowLv[(size_t) k], slowLv[(size_t) k + 1]);
+                const bool climbing = prom >= thr - kNearMarginDb && histFilled >= 4 && slowReady
+                    && lv - slowRef >= kNearAboveSlowDb
+                    && ! (gateOn && lv < gateLevel[(size_t) k] + gateMarginDb);
+                // it must keep climbing for several frames in a row, so noise wobble on a steady tone doesn't count
+                const int np = climbing ? 1 + juce::jmax (nearPersist[(size_t) k - 1], nearPersist[(size_t) k], nearPersist[(size_t) k + 1]) : 0;
+                nearPersistNew[(size_t) k] = np;
+                // ...and have risen overall since it started climbing
+                if (np == 1) nearStartNew[(size_t) k] = lv;
+                else if (np > 1)
+                {
+                    size_t j = (size_t) k;   // carry the start level from whichever neighbour the run came from
+                    if (nearPersist[(size_t) k - 1] > nearPersist[j]) j = (size_t) k - 1;
+                    if (nearPersist[(size_t) k + 1] > nearPersist[j]) j = (size_t) k + 1;
+                    nearStartNew[(size_t) k] = juce::jmin (nearStartLv[j], lv);   // lowest level since the run began
+                }
+                if (np >= kNearFrames && lv - nearStartNew[(size_t) k] >= kNearRiseDb
+                    && nearCount < kMaxNear && ! isOvertone (k, lv, oldSlot, half))
+                {
+                    const float a = level[(size_t) k - 1], b = lv, c = level[(size_t) k + 1];
+                    const float denom = a - 2.f * b + c;
+                    const float delta = std::abs (denom) > 1.0e-6f ? 0.5f * (a - c) / denom : 0.f;
+                    nearOut[(size_t) nearCount].prom = prom;
+                    nearOut[(size_t) nearCount].level = lv;
+                    nearOut[(size_t) nearCount].freq = ((double) k + juce::jlimit (-0.5f, 0.5f, delta)) * sr / size;
+                    ++nearCount;
+                }
                 continue;
+            }
 
             const int p = 1 + juce::jmax (persist[(size_t) k - 1], persist[(size_t) k], persist[(size_t) k + 1]);
             persistNew[(size_t) k] = p;
@@ -170,7 +218,28 @@ public:
             }
         }
 
+        // slow per-bin level for the close-note test (time constant about 0.5 s)
+        {
+            const float a = (float) juce::jlimit (0.01, 1.0, (double) hop / (0.5 * sr));
+            for (int k = kLo - 1; k <= kHi + 1; ++k)
+                slowLv[(size_t) k] = slowFrames == 0 ? level[(size_t) k]
+                                                     : slowLv[(size_t) k] + a * (level[(size_t) k] - slowLv[(size_t) k]);
+            if (++slowFrames >= (int) (0.5 * sr / hop)) slowReady = true;
+        }
+
+        // close notes: one frame of grace when a climbing peak briefly isn't the top of its bins (noise)
+        for (int k = kLo; k <= kHi; ++k)
+            if (nearPersistNew[(size_t) k] == 0 && nearPersist[(size_t) k] >= 2 && graceUsed[(size_t) k] == 0)
+            {
+                nearPersistNew[(size_t) k] = nearPersist[(size_t) k] - 1;
+                nearStartNew[(size_t) k] = nearStartLv[(size_t) k];
+                graceUsed[(size_t) k] = 1;
+            }
+            else if (nearPersistNew[(size_t) k] > 0) graceUsed[(size_t) k] = 0;
+
         persist.swap (persistNew);
+        nearPersist.swap (nearPersistNew);
+        nearStartLv.swap (nearStartNew);
 
         if ((frame % stride) == 0)
         {
@@ -295,6 +364,15 @@ public:
 
     int overtonesRejected = 0;   // running count, for the Lab capture / diagnostics
 
+    // v7.6: close notes from the last analyse() call (see above)
+    static constexpr int   kMaxNear = 4;
+    static constexpr float kNearMarginDb = 8.f;
+    static constexpr int   kNearFrames = 8;
+    static constexpr float kNearAboveSlowDb = 2.0f;
+    static constexpr float kNearRiseDb = 2.0f;
+    std::array<Candidate, kMaxNear> nearOut {};
+    int nearCount = 0;
+
 private:
     // True when bin k sits at 2x..8x of a lower peak that is at most 12 dB quieter (or louder), stands out
     // from its own neighbourhood, and has been swelling along with k (or both are steady). A real ring that
@@ -353,6 +431,12 @@ private:
     std::vector<unsigned char> toneMask;
     int baseFrames = 0;
     std::vector<int> persist, persistNew;
+    std::vector<int> nearPersist, nearPersistNew;   // v7.6
+    std::vector<float> nearStartLv, nearStartNew;
+    std::vector<char> graceUsed;
+    std::vector<float> slowLv;
+    int slowFrames = 0;
+    bool slowReady = false;
     int ringPos = 0, hopCount = 0, histFilled = 0;
     long frame = 0;
     long histCount = 0;

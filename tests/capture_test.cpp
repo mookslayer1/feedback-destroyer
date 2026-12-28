@@ -8,6 +8,9 @@
 
 #include "Capture/CaptureRecorder.h"
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <random>
 
 int main (int argc, char** argv)
@@ -35,6 +38,12 @@ int main (int argc, char** argv)
     {
         const double t = i / sr;
         double s = noise (rng);
+
+        // v7.6 close notes: one that turns into the 2500 Hz notch, one never acted on,
+        // and one at a pitch already notched (dropped)
+        if (i == (int) (4.5 * sr))  cap.notchEvent (sjam::CaptureRecorder::CloseNote, 2502.0, 3.f);
+        if (i == (int) (10.0 * sr)) cap.notchEvent (sjam::CaptureRecorder::CloseNote, 4100.0, 4.f);
+        if (i == (int) (7.0 * sr))  cap.notchEvent (sjam::CaptureRecorder::CloseNote, 2500.0, 5.f);
 
         // fan heater: steady, never notched
         s += db (-32) * std::sin (ph1 += 2 * pi * 820 / sr);
@@ -68,5 +77,26 @@ int main (int argc, char** argv)
     cap.runEnded (1);
     std::this_thread::sleep_for (std::chrono::milliseconds (200));
     std::printf ("examples written: %d, error: %d\n", cap.examplesThisRun(), (int) cap.hadError());
-    return 0;
+
+    // v7.6 checks on the Lab events
+    std::filesystem::path newest;
+    for (auto& d : std::filesystem::directory_iterator (out))
+        if (d.is_directory() && (newest.empty() || d.path().filename() > newest.filename())) newest = d.path();
+    std::ifstream ev (newest / "events.csv");
+    std::string line, all;
+    int folded = 0, close = 0, notch2500 = 0;
+    while (std::getline (ev, line))
+    {
+        all += line + "\n";
+        if (line.find ("new_notch;obvious=") != std::string::npos && line.find ("2502") != std::string::npos) ++folded;
+        if (line.find (",close_note") != std::string::npos) ++close;
+        if (line.rfind ("2500.00", 6) != std::string::npos || line.find (",2500.00,") != std::string::npos) ++notch2500;
+    }
+    std::printf ("%s", all.c_str());
+    int fails = 0;
+    auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "PASS" : "FAIL", what); if (! ok) ++fails; };
+    check (folded == 1, "a close note followed by a notch becomes one event at the build-up, with obvious=");
+    check (close == 1, "a close note never acted on stays a close_note (the one at a notched pitch is dropped)");
+    check (notch2500 == 0, "no separate event for the notch that was folded in");
+    return fails ? 1 : 0;
 }

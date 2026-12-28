@@ -12,7 +12,7 @@ static const double SR = 48000, PI = 3.14159265358979;
 struct Tone { double f, startDb, growDbPerSec; };
 
 // signal: tones, optionally clipped like an analogue stage (8x oversampled, filtered, decimated)
-static std::vector<float> make (const std::vector<Tone>& tones, double secs, bool clip)
+static std::vector<float> make (const std::vector<Tone>& tones, double secs, bool clip, float noise = 3e-5f)
 {
     const int OS = clip ? 8 : 1;
     const size_t N = (size_t) (secs * SR);
@@ -34,7 +34,7 @@ static std::vector<float> make (const std::vector<Tone>& tones, double secs, boo
     std::normal_distribution<float> nd (0, 1);
     if (! clip)
     {
-        for (size_t i = 0; i < N; ++i) x[i] = (float) hi[i] + 3e-5f * nd (rng);
+        for (size_t i = 0; i < N; ++i) x[i] = (float) hi[i] + noise * nd (rng);
         return x;
     }
     std::vector<double> fir (255);
@@ -77,6 +77,24 @@ static std::vector<std::pair<double, int>> run (int order, int hop, int stride, 
         else g.push_back ({ (double) f, c });
     }
     return g;
+}
+
+// v7.6: when does a growing ring first show as a close note, and when as a candidate?
+static std::pair<double, double> firstTimes (int order, int hop, int stride, double lo, double hi, float thr, const std::vector<float>& x, double f0)
+{
+    Analyzer a;
+    a.prepare (order, hop, stride);
+    double tNear = -1, tCand = -1;
+    for (size_t i = 0; i < x.size(); ++i)
+        if (a.push (x[i]))
+        {
+            Candidate c[8];
+            const int n = a.analyse (SR, lo, hi, thr, 1.0, c, 8);
+            const double t = (double) i / SR;
+            for (int k = 0; k < n; ++k) if (tCand < 0 && std::abs (c[k].freq / f0 - 1.0) < 0.01) tCand = t;
+            for (int k = 0; k < a.nearCount; ++k) if (tNear < 0 && std::abs (a.nearOut[(size_t) k].freq / f0 - 1.0) < 0.01) tNear = t;
+        }
+    return { tNear, tCand };
 }
 
 static int fails = 0;
@@ -127,6 +145,17 @@ int main()
         check (g.size() == 1 && has (g, 250), "a low ring (250 Hz) gives one candidate on the low analyser");
     }
 
-    std::printf ("\n%s (%d failures)\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", fails);
+        {
+        auto x = make ({ { 2200, -95, 12 } }, 8.0, false, 1e-2f);   // a slow ring rising out of a noisy room
+        auto [tn, tc] = firstTimes (13, 2048, 1, 400, 16000, 18, x, 2200);
+        std::printf ("      close note first at %.2f s, notch candidate at %.2f s\n", tn, tc);
+        check (tn >= 0 && tc > 0 && tn < tc, "a growing ring shows as a close note before it becomes a candidate");
+        auto y = make ({ { 2200, -62, 0 }, { 3100, -58, 0 }, { 5400, -64, 0 } }, 12.0, false, 1e-2f);  // a steady tone never counts as a close note
+        auto [tn2, tc2] = firstTimes (13, 2048, 1, 400, 16000, 18, y, 2200);
+        auto [tn3, tc3] = firstTimes (13, 2048, 1, 400, 16000, 18, y, 3100);
+        auto [tn4, tc4] = firstTimes (13, 2048, 1, 400, 16000, 18, y, 5400);
+        check (tn2 < 0 && tn3 < 0 && tn4 < 0, "steady tones in a noisy room are not close notes (12 s)");
+    }
+std::printf ("\n%s (%d failures)\n", fails ? "SOME TESTS FAILED" : "ALL TESTS PASSED", fails);
     return fails ? 1 : 0;
 }

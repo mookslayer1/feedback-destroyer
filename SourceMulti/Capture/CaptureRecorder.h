@@ -13,7 +13,11 @@
 //    audio.wav    the plugin's input (mic side, before any notches), mono 24-bit
 //    events.csv   one line per moment the plugin placed, deepened or merged a
 //                 notch: source "freqdout", status "pending" (you confirm or
-//                 reject them in the Lab), note = new_notch / deepen / merge
+//                 reject them in the Lab), note = new_notch / deepen / merge, or
+//                 (v7.6) close_note: a pitch climbing just under the threshold that
+//                 was not acted on. A close note followed by a notch at the same
+//                 pitch within 5 s becomes one event at the start of the build-up,
+//                 note "new_notch;obvious=<seconds>".
 //    session.txt  settings, run length, why it ended
 //
 //  Extra detail for later analysis:
@@ -114,6 +118,7 @@ public:
         NewNotch = 1,   // a new notch was placed at freq
         Deepen   = 2,   // an existing notch at freq was cut deeper (still feeding back)
         Merge    = 3,   // freq was folded into a neighbouring notch
+        CloseNote = 4,  // v7.6: a pitch climbing just under the threshold, not acted on
         RunStart = 10,
         RunEnd   = 11
     };
@@ -423,7 +428,33 @@ private:
             return;
         }
 
+        const double tNow = (double) runSamples / sr;
+
+        if (m.kind == CloseNote)
+        {
+            // not at a pitch that is already notched (that is just the notch's edge)
+            if (! nearAny (notchFreqs, m.freq, 0.03))
+                addLabEvent (tNow, m.freq, "close_note", m.extra);
+            return;
+        }
+
         const char* kind = m.kind == NewNotch ? "new_notch" : m.kind == Deepen ? "deepen" : "merge";
+
+        // v7.6: a close note at this pitch in the last 5 s was this feedback building up.
+        // Keep one event, timed at the start of the build-up, with the moment the notch
+        // went in as "obvious" (the Lab trains on the whole stretch between them).
+        bool folded = false;
+        if (m.kind == NewNotch)
+            for (auto it = labEvents.rbegin(); it != labEvents.rend() && tNow - it->t < 5.0; ++it)
+                if (it->kind == "close_note" && std::abs (1200.0 * std::log2 (m.freq / it->freq)) < 70.0)
+                {
+                    char nb[64];
+                    std::snprintf (nb, sizeof (nb), "new_notch;obvious=%.4f", tNow);
+                    it->kind = nb;
+                    it->gain = m.extra;
+                    folded = true;
+                    break;
+                }
 
         // anything we were unsure about near this frequency was in fact feedback
         for (size_t i = 0; i < pending.size();)
@@ -440,7 +471,10 @@ private:
         if (frame > 0)
             writeExample (frame - 1, m.freq, kind, 1, (double) runSamples / sr);
 
-        addLabEvent ((double) runSamples / sr, m.freq, kind, m.extra);
+        if (folded)
+            saveLabEvents();
+        else
+            addLabEvent (tNow, m.freq, kind, m.extra);
     }
 
     // One Lab event per moment. Repeated deepen/merge steps on the same pitch
@@ -451,7 +485,9 @@ private:
             if (std::abs (1200.0 * std::log2 (freq / it->freq)) < 50.0)
                 return;
 
-        if (labEvents.empty() || t - labEvents.back().t > 0.5)
+        // close notes get a moment of their own, so a Y/N in the Lab never lumps one in with a real notch
+        const bool closeNote = std::string (kind) == "close_note";
+        if (labEvents.empty() || t - labEvents.back().t > 0.5 || closeNote || labEvents.back().kind == "close_note")
             ++labGroup;
 
         labEvents.push_back ({ t, freq, gainDb, labGroup, kind });

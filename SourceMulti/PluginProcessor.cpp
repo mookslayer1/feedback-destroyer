@@ -109,7 +109,7 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
     if (captureActive)
         capture.runEnded (-1);            // a run interrupted by the host restarting audio
     captureActive = false;
-    capture.setPluginInfo ("Freqd Out Multi", "7.5");
+    capture.setPluginInfo ("Freqd Out Multi", "7.6");
     capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
     capture.prepare (sampleRate);
     desk.launch();
@@ -470,6 +470,13 @@ void FeedbackDestroyerAudioProcessor::runAnalysis (Analyzer& a, double lowHz, do
     }
 
     const int n = a.analyse (sr, lowHz, highHz, isFast ? kFastPromThr : kPromThr, 1.0, cands, 8);
+
+    // v7.6: log close notes (pitches climbing just under the threshold) for the Lab.
+    // Logging only - nothing here changes the sound. The recorder drops ones at
+    // pitches already notched and repeats within 2 s.
+    if (st == Running && ! isFast && captureActive)
+        for (int i = 0; i < a.nearCount; ++i)
+            capture.notchEvent (sjam::CaptureRecorder::CloseNote, a.nearOut[(size_t) i].freq, gainDb);
 
     if (! isFast)
         updateHeat (a);

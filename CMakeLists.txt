@@ -7,7 +7,7 @@ set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build for Apple Silicon
 project(FeedbackDestroyer VERSION 4.5.0)
 
 option(FD_BUILD_V4 "Build Freqd Out v4.4" ON)
-option(FD_BUILD_MULTI "Build Freqd Out Multi v7.5" OFF)
+option(FD_BUILD_MULTI "Build Freqd Out Multi v7.6" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
