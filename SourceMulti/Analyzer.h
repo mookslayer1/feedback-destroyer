@@ -367,9 +367,9 @@ public:
     // v7.6: close notes from the last analyse() call (see above)
     static constexpr int   kMaxNear = 4;
     static constexpr float kNearMarginDb = 8.f;
-    static constexpr int   kNearFrames = 8;
-    static constexpr float kNearAboveSlowDb = 2.0f;
-    static constexpr float kNearRiseDb = 2.0f;
+    static constexpr int   kNearFrames = 10;
+    static constexpr float kNearAboveSlowDb = 3.0f;
+    static constexpr float kNearRiseDb = 3.0f;
     std::array<Candidate, kMaxNear> nearOut {};
     int nearCount = 0;
 
