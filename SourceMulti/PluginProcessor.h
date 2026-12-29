@@ -186,6 +186,8 @@ private:
     float lastGainLin = 1.f;
     float elapsed = 0.f;
     int settleFrames = 0, creepFrames = 0, ceilFrames = 0;
+    int sweep = 0, sweepNewNotches = 0;   // v7.8: repeated pushes to the ceiling
+    float lastRingGainDb = -100.f;
     bool fullFlag = false;
 
     // staged pipeline

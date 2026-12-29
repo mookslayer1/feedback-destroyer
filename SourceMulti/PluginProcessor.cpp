@@ -21,6 +21,12 @@ namespace
     constexpr float  kCreepSlowSec    = 0.75f;  // seconds per 0.5 dB step in the last kSlowZoneDb
     constexpr float  kSlowZoneDb      = 6.f;
     constexpr float  kCeilingHoldSec  = 8.f;    // quiet time at the ceiling before the run ends (was 3 s)
+    // v7.8: paced on Steve's own ring-outs (Little Buildings, Fender's soundcheck): rings took 1-2 s to
+    // build, came in clusters near the same gain, and the same pitch came back several times as he pushed.
+    constexpr float  kStartSlowDb     = 6.f;    // the channel is gained near the edge: creep slowly in the first 6 dB above unity
+    constexpr float  kNearRingDb      = 3.f;    // ...and within 3 dB of the gain where the last ring happened
+    constexpr int    kMaxSweeps       = 4;      // push to the ceiling up to 4 times
+    constexpr float  kSweepDropDb     = 9.f;    // each new push starts this far under the ceiling
     constexpr float  kProcessMaxSec   = 600.f;   // backstop only; a run normally ends when quiet at the gain ceiling
     constexpr float  kAttackDbPerSec  = 240.f;
     constexpr float  kReleaseDbPerSec = 12.f;
@@ -109,7 +115,7 @@ void FeedbackDestroyerAudioProcessor::prepareToPlay (double sampleRate, int)
     if (captureActive)
         capture.runEnded (-1);            // a run interrupted by the host restarting audio
     captureActive = false;
-    capture.setPluginInfo ("Freqd Out Multi", "7.7");
+    capture.setPluginInfo ("Freqd Out Multi", "7.8");
     capture.setListenSeconds (5.0);       // matches the fixed Listen at the start of every run
     capture.prepare (sampleRate);
     desk.launch();
@@ -549,6 +555,8 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
                     n.target += kDepthStepDb;
                     n.lastDeepenClk = clockSamples;
                     capture.notchEvent (sjam::CaptureRecorder::Deepen, n.freq, gainDb);
+                    ++sweepNewNotches;        // v7.8: a pitch coming back counts as "this push still found something"
+                    lastRingGainDb = gainDb;
                 }
                 else
                 {
@@ -666,6 +674,8 @@ void FeedbackDestroyerAudioProcessor::handleCandidates (const Candidate* cands, 
 
     if (newCount > 0)
     {
+        sweepNewNotches += newCount;
+        lastRingGainDb = gainDb;
         gainDb = juce::jmax (0.f, gainDb - (newCount >= 2 ? 2.f : 1.f));
         settleFrames = 35;
     }
@@ -724,7 +734,10 @@ void FeedbackDestroyerAudioProcessor::housekeeping()
     {
         ceilFrames = 0;
 
-        const float stepSec = (ceilingDb - gainDb) <= kSlowZoneDb ? kCreepSlowSec : kCreepFastSec;
+        const bool slow = (ceilingDb - gainDb) <= kSlowZoneDb          // last stretch below the ceiling
+                       || gainDb < kStartSlowDb                         // near the edge, just above unity
+                       || std::abs (gainDb - lastRingGainDb) <= kNearRingDb;   // where rings have just been
+        const float stepSec = slow ? kCreepSlowSec : kCreepFastSec;
 
         if (++creepFrames >= juce::jmax (1, (int) std::lround (stepSec / hopSec)))
         {
@@ -734,6 +747,17 @@ void FeedbackDestroyerAudioProcessor::housekeeping()
     }
     else if (++ceilFrames >= (int) (kCeilingHoldSec / hopSec))
     {
+        // v7.8: like a human ring-out, keep pushing until a whole push to the ceiling turns up no new pitch.
+        // Pull back under the ceiling and push again; stop when a push was clean or after kMaxSweeps pushes.
+        if (sweepNewNotches > 0 && sweep + 1 < kMaxSweeps)
+        {
+            ++sweep;
+            sweepNewNotches = 0;
+            gainDb = juce::jmax (0.f, ceilingDb - kSweepDropDb);
+            ceilFrames = creepFrames = 0;
+            settleFrames = 20;
+            return;
+        }
         finishProcess (EndCeiling);
         return;
     }
@@ -1086,6 +1110,8 @@ void FeedbackDestroyerAudioProcessor::beginRingOut()
 {
     elapsed = 0.f;
     settleFrames = creepFrames = ceilFrames = 0;
+    sweep = sweepNewNotches = 0;
+    lastRingGainDb = -100.f;
     fullFlag = false;
     lowA.clearTracking();
     mainA.clearTracking();

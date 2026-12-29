@@ -22,6 +22,14 @@ Close frequencies are merged into one wider notch as the bank fills. Drag a notc
 - `docs/` roadmap, architecture and the desk-recipe format
 - `core/`, `hardware/` placeholders for the JUCE-free DSP library and the pedal
 
+## Freqd Out Multi v7.8: a ring-out paced like a human one
+
+Based on Steve's own ring-outs (Little Buildings, and Fender's soundcheck), where rings took 1-2 s to build, came in clusters at about the same gain, and the same pitch came back several times as the gain went up.
+
+- **Starts near the edge.** The channel is gained a few dB short of feedback, so the first 6 dB above unity creep slowly (0.5 dB every 0.75 s), and so does anywhere within 3 dB of where the last ring happened.
+- **Keeps pushing until a push is clean.** After the quiet hold at the ceiling, if that push found anything (a new notch, or a pitch coming back and being cut deeper), it drops 9 dB under the ceiling and pushes again. The run ends after a push that finds nothing, or after 4 pushes.
+- The installer also removes v7.7.
+
 ## Freqd Out Multi v7.7: close notes for the Lab
 
 Logging only: nothing here changes what the plugin does to the sound.
